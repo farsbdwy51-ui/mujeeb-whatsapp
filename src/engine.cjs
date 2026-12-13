@@ -206,7 +206,9 @@
       if (phone) return orderStatusByPhone(phone, state, out);
       state.stage = "awaitOrderNo";
       out.replies.push({ text: "ابعتلي رقم طلبك أو رقم الموبايل اللي اتطلب بيه وهقولك حالته فوراً 📦" });
-      out.quickReplies = ["رقم طلبي 1042", "🔙 القائمة الرئيسية"];
+      const placedIds = Object.keys(state.placedOrders || {});
+      const lastPlaced = placedIds.length ? placedIds[placedIds.length - 1] : null;
+      out.quickReplies = lastPlaced ? [`رقم طلبي ${lastPlaced}`, "🔙 القائمة الرئيسية"] : ["🔙 القائمة الرئيسية"];
       return out;
     }
 
@@ -447,13 +449,16 @@
 
       case "order:size": {
         const p = C.PRODUCTS.find((x) => x.id === o.productId);
-        const size = p.sizes.find((s) => norm === normalize(s) || norm.includes(normalize(s))) || input;
-        if (!p.sizes.some((s) => normalize(s) === normalize(size))) {
+        // مطابقة المقاس: الأولوية للمطابقة الكاملة (عشان XL متبقاش L)، وبعدها أطول مطابقة جزئية
+        const exactSize = p.sizes.find((s) => norm === normalize(s));
+        const partial = p.sizes.filter((s) => norm.includes(normalize(s)));
+        const picked = exactSize || (partial.length ? partial.sort((a, b) => normalize(b).length - normalize(a).length)[0] : null);
+        if (!picked) {
           out.replies.push({ text: `${C.STORE.sizeLabel || "المقاسات"} المتاحة لـ ${p.name}: ${p.sizes.join(" / ")} — اختار منهم 📏`, source: SRC.catalog });
           out.quickReplies = p.sizes;
           return out;
         }
-        o.size = p.sizes.find((s) => normalize(s) === normalize(size)) || size;
+        o.size = picked;
         if (p.colors && p.colors.length) {
           state.stage = "order:color";
           out.replies.push({ text: `تمام، ${o.size} ✅ تحب أي لون؟` });
@@ -514,8 +519,15 @@
       }
 
       case "order:governorate": {
-        o.governorate = input;
-        o.region = findRegion(input) || C.SHIPPING.defaultRegion;
+        const govRegion = findRegion(input);
+        const looksLikeAddress = /[0-9]/.test(input) || normalize(input).split(" ").length > 4;
+        if (!govRegion && looksLikeAddress) {
+          out.replies.push({ text: "محتاج اسم المحافظة بس الأول (زي القاهرة أو الجيزة) عشان أحسب الشحن 📍", source: SRC.shipping });
+          out.quickReplies = ["القاهرة", "الجيزة", "الإسكندرية", "المنصورة", "أسيوط"];
+          return out;
+        }
+        o.governorate = govRegion ? govRegion.label : input.trim();
+        o.region = govRegion || C.SHIPPING.defaultRegion;
         state.stage = "order:address";
         out.replies.push({
           text: `التوصيل لـ ${o.region.label}: ${o.region.time} ومصاريف الشحن ${money(o.region.fee)} 🚚\nاكتب العنوان بالتفصيل (الشارع، رقم العمارة، الدور، علامة مميزة):`,
@@ -586,7 +598,6 @@
             `تم تسجيل طلبك بنجاح ✅ رقم الطلب: #${id}\n` +
             "آخر خطوة: دوس على الزرار الأخضر تحت عشان طلبك يوصل للمحل على واتساب فوراً 📲\n" +
             "وتقدر ترجعلي أي وقت وتسأل «فين طلبي؟» وأنا أرد عليك فوراً.",
-          source: SRC.shipping,
         });
         // ملخص الأوردر الجاهز للإرسال لصاحب المحل على واتساب
         const placed = state.placedOrders[id];
